@@ -1,0 +1,164 @@
+# Вариант 1: CDC -> SCD Type 2 -> Lakehouse
+# Postgres (WAL) -> Debezium -> Kafka -> scd2-loader (микробатч) -> Iceberg (MinIO + Lakekeeper) -> Trino
+name: cdc-scd
+
+services:
+  # ---------- источник: операционная БД ----------
+  pg-source:
+    image: postgres:17
+    container_name: cdc-pg-source
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=4", "-c", "max_wal_senders=4"]
+    environment:
+      POSTGRES_DB: billing
+      POSTGRES_PASSWORD: postgres
+    ports: ["15432:5432"]
+    volumes:
+      - ./source/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./source:/scripts:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "billing"]
+      interval: 3s
+      retries: 20
+
+  # ---------- транспорт изменений ----------
+  kafka:  # образ Debezium: общие слои с connect, KRaft без ZooKeeper
+    image: quay.io/debezium/kafka:3.0.8.Final
+    container_name: cdc-kafka
+    environment:
+      CLUSTER_ID: Crl-PP8LRheZywhCgwr_lg   # base64 UUID, формат KRaft
+      NODE_ID: 1
+      NODE_ROLE: combined
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://kafka:9092,CONTROLLER://kafka:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_HEAP_OPTS: -Xmx512m -Xms256m
+    healthcheck:
+      test: ["CMD-SHELL", "/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null 2>&1"]
+      interval: 5s
+      retries: 30
+
+  connect:
+    image: quay.io/debezium/connect:3.0.8.Final
+    container_name: cdc-debezium
+    depends_on:
+      kafka: {condition: service_healthy}
+      pg-source: {condition: service_healthy}
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: connect-cluster
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_statuses
+      KAFKA_HEAP_OPTS: -Xmx512m -Xms256m
+    ports: ["18083:8083"]
+
+  connector-register:  # одноразово: регистрирует Debezium-коннектор (PUT идемпотентен)
+    image: curlimages/curl:8.11.1
+    container_name: cdc-connector-register
+    depends_on: [connect]
+    volumes: ["./debezium:/cfg:ro"]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until curl -sf http://connect:8083/connectors >/dev/null; do echo waiting connect; sleep 3; done
+        curl -s -X PUT -H 'Content-Type: application/json' --data @/cfg/accounts-connector.json \
+          http://connect:8083/connectors/accounts-cdc/config
+        echo; echo registered
+    restart: "no"
+
+  # ---------- Lakehouse: MinIO + Lakekeeper (Iceberg REST) ----------
+  minio:
+    image: pgsty/silo:latest   # форк MinIO: официальные образы убраны с Docker Hub
+    container_name: cdc-minio
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports: ["19000:9000", "19001:9001"]
+
+  minio-init:
+    image: pgsty/mc:latest
+    container_name: cdc-minio-init
+    depends_on: [minio]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until mc alias set m http://minio:9000 minioadmin minioadmin >/dev/null 2>&1; do sleep 2; done
+        mc mb -p m/lakehouse && mc ls m
+    restart: "no"
+
+  catalog-pg:
+    image: postgres:17
+    container_name: cdc-catalog-pg
+    environment:
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 3s
+      retries: 20
+
+  lakekeeper-migrate:
+    image: quay.io/lakekeeper/catalog:latest-main
+    container_name: cdc-lakekeeper-migrate
+    depends_on:
+      catalog-pg: {condition: service_healthy}
+    environment: &lk-env
+      LAKEKEEPER__PG_ENCRYPTION_KEY: This-is-NOT-Secure!
+      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://postgres:postgres@catalog-pg:5432/postgres
+      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://postgres:postgres@catalog-pg:5432/postgres
+    command: ["migrate"]
+    restart: "no"
+
+  lakekeeper:
+    image: quay.io/lakekeeper/catalog:latest-main
+    container_name: cdc-lakekeeper
+    depends_on:
+      lakekeeper-migrate: {condition: service_completed_successfully}
+    environment: *lk-env
+    command: ["serve"]
+    ports: ["18181:8181"]
+
+  lakekeeper-bootstrap:  # одноразово: bootstrap каталога + warehouse "lakehouse"
+    image: curlimages/curl:8.11.1
+    container_name: cdc-lakekeeper-bootstrap
+    depends_on:
+      lakekeeper: {condition: service_started}
+      minio-init: {condition: service_completed_successfully}
+    volumes: ["./lakekeeper:/cfg:ro"]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until curl -sf http://lakekeeper:8181/health >/dev/null; do echo waiting lakekeeper; sleep 2; done
+        curl -s -o /dev/null -w 'bootstrap: %{http_code}\n' -X POST http://lakekeeper:8181/management/v1/bootstrap \
+          -H 'Content-Type: application/json' -d '{"accept-terms-of-use": true}'
+        # повторный запуск: 400/409 = уже создано, это нормально
+        curl -s -o /dev/null -w 'warehouse: %{http_code} (201 created, 400/409 exists)\n' -X POST \
+          http://lakekeeper:8181/management/v1/warehouse -H 'Content-Type: application/json' -d @/cfg/warehouse.json
+    restart: "no"
+
+  trino:
+    image: trinodb/trino:476
+    container_name: cdc-trino
+    depends_on:
+      lakekeeper-bootstrap: {condition: service_completed_successfully}
+    volumes: ["./trino/catalog:/etc/trino/catalog:ro"]
+    ports: ["18080:8080"]
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "trino --execute 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      retries: 40
+
+  # ---------- потребитель CDC: микробатч -> SCD2 ----------
+  scd2-loader:
+    build: ./consumer
+    container_name: cdc-scd2-loader
+    depends_on:
+      trino: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOPIC: src.public.accounts
+      TRINO_HOST: trino
+      BATCH_SECONDS: "10"
+    restart: unless-stopped
