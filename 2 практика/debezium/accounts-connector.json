@@ -1,0 +1,20 @@
+{
+  "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+  "database.hostname": "pg-source",
+  "database.port": "5432",
+  "database.user": "postgres",
+  "database.password": "__PG_PASSWORD__",
+  "database.dbname": "billing",
+  "topic.prefix": "src",
+  "table.include.list": "public.accounts",
+  "plugin.name": "pgoutput",
+  "publication.autocreate.mode": "filtered",
+  "slot.name": "accounts_slot",
+  "snapshot.mode": "initial",
+  "tombstones.on.delete": "false",
+  "decimal.handling.mode": "string",
+  "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "key.converter.schemas.enable": "false",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false"
+}

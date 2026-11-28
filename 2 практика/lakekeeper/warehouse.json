@@ -1,0 +1,20 @@
+{
+  "warehouse-name": "lakehouse",
+  "project-id": "00000000-0000-0000-0000-000000000000",
+  "storage-profile": {
+    "type": "s3",
+    "bucket": "lakehouse",
+    "key-prefix": "",
+    "endpoint": "http://minio:9000",
+    "region": "us-east-1",
+    "path-style-access": true,
+    "flavor": "s3-compat",
+    "sts-enabled": false
+  },
+  "storage-credential": {
+    "type": "s3",
+    "credential-type": "access-key",
+    "access-key-id": "__MINIO_ACCESS_KEY__",
+    "secret-access-key": "__MINIO_SECRET_KEY__"
+  }
+}

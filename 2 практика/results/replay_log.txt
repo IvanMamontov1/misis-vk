@@ -1,0 +1,10 @@
+scd2-loader started, micro-batch every 10s
+batch: 30 events {'r': 20, 'u': 8, 'c': 1, 'd': 1} -> 0 new versions, 21 keys
+ versions | current_rows 
+----------+--------------
+       29 |           20 
+(1 row)
+ raw_events 
+------------
+         60 
+(1 row)

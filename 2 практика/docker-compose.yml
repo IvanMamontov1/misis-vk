@@ -10,7 +10,7 @@ services:
     command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=4", "-c", "max_wal_senders=4"]
     environment:
       POSTGRES_DB: billing
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?Run python3 prepare.py first}
     ports: ["15432:5432"]
     volumes:
       - ./source/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -56,7 +56,7 @@ services:
     image: curlimages/curl:8.11.1
     container_name: cdc-connector-register
     depends_on: [connect]
-    volumes: ["./debezium:/cfg:ro"]
+    volumes: ["./.runtime/debezium:/cfg:ro"]
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -72,18 +72,21 @@ services:
     container_name: cdc-minio
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?Run python3 prepare.py first}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?Run python3 prepare.py first}
     ports: ["19000:9000", "19001:9001"]
 
   minio-init:
     image: pgsty/mc:latest
     container_name: cdc-minio-init
     depends_on: [minio]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?Run python3 prepare.py first}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?Run python3 prepare.py first}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        until mc alias set m http://minio:9000 minioadmin minioadmin >/dev/null 2>&1; do sleep 2; done
+        until mc alias set m http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}" >/dev/null 2>&1; do sleep 2; done
         mc mb -p m/lakehouse && mc ls m
     restart: "no"
 
@@ -91,7 +94,7 @@ services:
     image: postgres:17
     container_name: cdc-catalog-pg
     environment:
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?Run python3 prepare.py first}
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres"]
       interval: 3s
@@ -103,9 +106,9 @@ services:
     depends_on:
       catalog-pg: {condition: service_healthy}
     environment: &lk-env
-      LAKEKEEPER__PG_ENCRYPTION_KEY: This-is-NOT-Secure!
-      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://postgres:postgres@catalog-pg:5432/postgres
-      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://postgres:postgres@catalog-pg:5432/postgres
+      LAKEKEEPER__PG_ENCRYPTION_KEY: ${LK_ENCRYPTION_KEY:?Run python3 prepare.py first}
+      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://postgres:${PG_PASSWORD:?Run python3 prepare.py first}@catalog-pg:5432/postgres
+      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://postgres:${PG_PASSWORD:?Run python3 prepare.py first}@catalog-pg:5432/postgres
     command: ["migrate"]
     restart: "no"
 
@@ -124,7 +127,7 @@ services:
     depends_on:
       lakekeeper: {condition: service_started}
       minio-init: {condition: service_completed_successfully}
-    volumes: ["./lakekeeper:/cfg:ro"]
+    volumes: ["./.runtime/lakekeeper:/cfg:ro"]
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -141,7 +144,7 @@ services:
     container_name: cdc-trino
     depends_on:
       lakekeeper-bootstrap: {condition: service_completed_successfully}
-    volumes: ["./trino/catalog:/etc/trino/catalog:ro"]
+    volumes: ["./.runtime/trino/catalog:/etc/trino/catalog:ro"]
     ports: ["18080:8080"]
     mem_limit: 2g
     healthcheck:

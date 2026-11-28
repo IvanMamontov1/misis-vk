@@ -1,0 +1,25 @@
+$ docker compose ps -a
+NAME                       IMAGE                                    STATUS                      PORTS
+cdc-catalog-pg             postgres:17                              Up 4 minutes (healthy)      5432/tcp
+cdc-connector-register     curlimages/curl:8.11.1                   Exited (0) 4 minutes ago
+cdc-debezium               quay.io/debezium/connect:3.0.8.Final     Up 4 minutes                0.0.0.0:18083->8083/tcp, [::]:18083->8083/tcp
+cdc-kafka                  quay.io/debezium/kafka:3.0.8.Final       Up 4 minutes (healthy)      9092/tcp
+cdc-lakekeeper             quay.io/lakekeeper/catalog:latest-main   Up 4 minutes                0.0.0.0:18181->8181/tcp, [::]:18181->8181/tcp
+cdc-lakekeeper-bootstrap   curlimages/curl:8.11.1                   Exited (0) 26 seconds ago
+cdc-lakekeeper-migrate     quay.io/lakekeeper/catalog:latest-main   Exited (0) 27 seconds ago
+cdc-minio                  pgsty/silo:latest                        Up 4 minutes                0.0.0.0:19000->9000/tcp, [::]:19000->9000/tcp, 0.0.0.0:19001->9001/tcp, [::]:19001->9001/tcp
+cdc-minio-init             pgsty/mc:latest                          Exited (0) 27 seconds ago
+cdc-pg-source              postgres:17                              Up 4 minutes (healthy)      0.0.0.0:15432->5432/tcp, [::]:15432->5432/tcp
+cdc-scd2-loader            cdc-scd-scd2-loader                      Up 25 seconds
+cdc-trino                  trinodb/trino:476                        Up 4 minutes (healthy)      0.0.0.0:18080->8080/tcp, [::]:18080->8080/tcp
+
+$ docker stats --no-stream
+NAME              MEM USAGE / LIMIT     CPU %
+cdc-catalog-pg    129.5MiB / 7.381GiB   0.00%
+cdc-debezium      412.3MiB / 7.381GiB   1.03%
+cdc-kafka         418.6MiB / 7.381GiB   92.38%
+cdc-lakekeeper    41.35MiB / 7.381GiB   0.00%
+cdc-minio         135.3MiB / 7.381GiB   3.28%
+cdc-pg-source     57.2MiB / 7.381GiB    6.82%
+cdc-scd2-loader   24.91MiB / 7.381GiB   0.07%
+cdc-trino         1.356GiB / 2GiB       4.48%
