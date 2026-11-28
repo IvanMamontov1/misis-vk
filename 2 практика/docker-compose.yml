@@ -13,8 +13,8 @@ services:
       POSTGRES_PASSWORD: ${PG_PASSWORD:?Run python3 prepare.py first}
     ports: ["15432:5432"]
     volumes:
-      - ./source/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-      - ./source:/scripts:ro
+      - ./дополнительно/source/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./дополнительно/source:/scripts:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres", "-d", "billing"]
       interval: 3s
@@ -56,7 +56,7 @@ services:
     image: curlimages/curl:8.11.1
     container_name: cdc-connector-register
     depends_on: [connect]
-    volumes: ["./.runtime/debezium:/cfg:ro"]
+    volumes: ["./дополнительно/.runtime/debezium:/cfg:ro"]
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -127,7 +127,7 @@ services:
     depends_on:
       lakekeeper: {condition: service_started}
       minio-init: {condition: service_completed_successfully}
-    volumes: ["./.runtime/lakekeeper:/cfg:ro"]
+    volumes: ["./дополнительно/.runtime/lakekeeper:/cfg:ro"]
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -144,7 +144,7 @@ services:
     container_name: cdc-trino
     depends_on:
       lakekeeper-bootstrap: {condition: service_completed_successfully}
-    volumes: ["./.runtime/trino/catalog:/etc/trino/catalog:ro"]
+    volumes: ["./дополнительно/.runtime/trino/catalog:/etc/trino/catalog:ro"]
     ports: ["18080:8080"]
     mem_limit: 2g
     healthcheck:
@@ -154,7 +154,7 @@ services:
 
   # ---------- потребитель CDC: микробатч -> SCD2 ----------
   scd2-loader:
-    build: ./consumer
+    build: ./дополнительно/consumer
     container_name: cdc-scd2-loader
     depends_on:
       trino: {condition: service_healthy}
